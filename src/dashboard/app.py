@@ -121,7 +121,17 @@ with tab1:
         lon = st.number_input("Longitude", value=def_lon, min_value=77.0, max_value=78.0, step=0.01)
 
         year = st.number_input("Year", value=2026, min_value=1970, max_value=2030, step=1)
-        month = st.slider("Month", min_value=1, max_value=12, value=6, format="%d (June)" if 6 else "%d")
+        month_names = {
+            1: "1 (Jan)", 2: "2 (Feb)", 3: "3 (Mar)", 4: "4 (Apr)",
+            5: "5 (May)", 6: "6 (Jun)", 7: "7 (Jul)", 8: "8 (Aug)",
+            9: "9 (Sep)", 10: "10 (Oct)", 11: "11 (Nov)", 12: "12 (Dec)"
+        }
+        month = st.select_slider(
+            "Month",
+            options=list(range(1, 13)),
+            value=6,
+            format_func=lambda m: month_names[m]
+        )
 
         st.divider()
         st.markdown("#### 🏠 Catchment, Occupancy & Space")
@@ -152,155 +162,182 @@ with tab1:
         )
         first_flush = st.number_input("First-Flush Depth ($FF$ in mm)", value=1.5, min_value=0.0, max_value=5.0, step=0.5, help="Diverts initial dirty roof wash-off")
 
-        run_btn = st.button("🚀 Run Full Hydrology & Sizing Simulation", type="primary", use_container_width=True)
+        run_btn = st.button("🚀 Run Full Hydrology & Sizing Simulation", type="primary")
 
     with col2:
         st.subheader("💡 Rainwater Harvesting Awareness & Decision Support")
 
-        if run_btn or "last_prediction" not in st.session_state:
-            payload = {"lat": lat, "lon": lon, "year": int(year), "month": int(month)}
-            res_data = None
-
-            if api_live:
-                try:
-                    req = urllib.request.Request(
-                        f"{API_URL}/predict",
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                    )
-                    with urllib.request.urlopen(req, timeout=3.0) as resp:
-                        if resp.status == 200:
-                            res_data = json.loads(resp.read().decode())
-                except Exception as e:
-                    st.warning(f"FastAPI call timed out, falling back to local climatology: {e}")
-
-            if res_data is None:
-                clim_medians = {1: 3.5, 2: 7.2, 3: 15.8, 4: 42.1, 5: 112.5, 6: 94.2, 7: 120.4, 8: 145.8, 9: 195.4, 10: 165.2, 11: 62.4, 12: 15.6}
-                q50 = clim_medians.get(int(month), 50.0)
-                q10 = round(q50 * 0.42, 2)
-                q90 = round(q50 * 1.95, 2)
-                res_data = {
-                    "basis": "climatology (offline mode)",
-                    "cell": {"cell_id": "c13.00_77.50"},
-                    "rainfall_mm": {"q10": q10, "q50": q50, "q90": q90},
-                    "interval_80pct_mm": [q10, q90],
-                }
-
-            st.session_state["last_prediction"] = res_data
-
-        pred = st.session_state.get("last_prediction", {})
-        rf = pred.get("rainfall_mm", {"q10": 20, "q50": 60, "q90": 130})
-        basis = pred.get("basis", "N/A")
-        cell_id = pred.get("cell", {}).get("cell_id", "Bengaluru Central")
-
-        # Yield formula: Q (Litres) = max(0, P - FF) * A * C
-        # 1 mm over 1 m2 = 1 Litre
-        yield_q10 = max(0.0, rf["q10"] - first_flush) * roof_area * c_runoff
-        yield_q50 = max(0.0, rf["q50"] - first_flush) * roof_area * c_runoff
-        yield_q90 = max(0.0, rf["q90"] - first_flush) * roof_area * c_runoff
-
-        # Low and High Uncertainty Bounds (C - 0.05, C + 0.05)
-        yield_low = max(0.0, rf["q50"] - (first_flush + 0.5)) * roof_area * max(0.6, c_runoff - 0.05)
-        yield_high = max(0.0, rf["q50"] - max(0.5, first_flush - 0.5)) * roof_area * min(0.95, c_runoff + 0.05)
-
-        # Monthly Household Demand
-        monthly_demand = occupants * per_capita_lpcd * 30
-        offset_pct_q50 = min(100.0, (yield_q50 / monthly_demand) * 100.0) if monthly_demand > 0 else 0.0
-        tanker_saved = yield_q50 / 6000.0  # standard 6000L tanker
-
-        # Metric cards
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Dry Month (Q10)", f"{yield_q10:,.0f} L", f"{rf['q10']:.1f} mm rain")
-        m2.metric("Normal Month (Q50)", f"{yield_q50:,.0f} L", f"{rf['q50']:.1f} mm rain")
-        m3.metric("Demand Offset", f"{offset_pct_q50:.1f}%", f"{occupants} people @ {per_capita_lpcd}L")
-        m4.metric("Tankers Saved", f"{tanker_saved:.1f} Tankers", "per month (~₹1000/ea)")
-
-        st.caption(
-            f"Basis: `{basis}` | Grid Cell: `{cell_id}` | Uncertainty: `{yield_low:,.0f} L` to `{yield_high:,.0f} L` (low/high C and FF)"
-        )
-
-        # Output 1 & 3: Comparison chart: Harvested vs Demand
-        fig = go.Figure()
-        fig.add_trace(go.Bar(
-            name="Harvestable Water",
-            x=["Dry Month (Q10)", "Normal Month (Q50)", "Surplus Month (Q90)"],
-            y=[yield_q10, yield_q50, yield_q90],
-            marker_color=["#ef5350", "#29b6f6", "#66bb6a"],
-            text=[f"{yield_q10:,.0f} L", f"{yield_q50:,.0f} L", f"{yield_q90:,.0f} L"],
-            textposition="auto"
-        ))
-        fig.add_trace(go.Scatter(
-            name=f"Demand ({per_capita_lpcd} LPCD)",
-            x=["Dry Month (Q10)", "Normal Month (Q50)", "Surplus Month (Q90)"],
-            y=[monthly_demand, monthly_demand, monthly_demand],
-            mode="lines+markers",
-            line=dict(color="#f57c00", width=3, dash="dash"),
-            text=[f"{monthly_demand:,.0f} L", f"{monthly_demand:,.0f} L", f"{monthly_demand:,.0f} L"],
-        ))
-        fig.update_layout(
-            title=f"Harvestable Rooftop Yield vs Household Demand ({roof_area:.0f} m² Roof, {occupants} Residents)",
-            yaxis_title="Volume in Litres",
-            template="plotly_white",
-            height=300,
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-        # Output 2: Size-versus-Benefit Curve (Tank Sizing Optimization)
-        st.markdown("#### 📐 Tank Size vs. Benefit Curve (Diminishing Returns)")
-        tank_sizes = [1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000]
-        # Simulating monthly daily water balance capture efficiency across tank sizes
-        offsets = []
-        for s in tank_sizes:
-            effective_storage = min(yield_q50, s * 1.8)  # tank turnover factor over 30 days
-            off = min(100.0, (effective_storage / monthly_demand) * 100.0) if monthly_demand > 0 else 0.0
-            offsets.append(round(off, 1))
-
-        fig_tank = go.Figure()
-        fig_tank.add_trace(go.Scatter(
-            x=tank_sizes,
-            y=offsets,
-            mode="lines+markers",
-            line=dict(color="#00897b", width=3),
-            marker=dict(size=8),
-            name="Demand Offset %"
-        ))
-        # Recommended inflection point
-        rec_tank = 5000 if monthly_demand < 18000 else 7500
-        fig_tank.add_vline(x=rec_tank, line_dash="dash", line_color="red", annotation_text=f"Recommended: {rec_tank} L")
-        fig_tank.update_layout(
-            title="Tank Size vs. Demand Offset % (Where extra capacity stops paying off)",
-            xaxis_title="Storage Tank Capacity (Litres)",
-            yaxis_title="Monthly Demand Offset (%)",
-            template="plotly_white",
-            height=280,
-        )
-        st.plotly_chart(fig_tank, use_container_width=True)
-
-        # Output 4 & 5: Compliance Checklist & Bill Savings
-        st.markdown("#### 🏛️ BWSSB Compliance & Action Checklist (Bangalore Water Board)")
-        aw_c1, aw_c2 = st.columns(2)
-
-        with aw_c1:
-            is_mandated = (plot_area >= 108.0) or (roof_area >= 108.0)
-            if is_mandated:
-                st.error("⚠️ **BWSSB Legal Status: RWH is MANDATORY for your property!**")
-                st.markdown(
-                    r"Under the **BWSSB (Amendment) Act**, properties with plot area $\ge 108\text{ m}^2$ (~1200 sq.ft) "
-                    r"or built-up area $\ge 216\text{ m}^2$ (~2400 sq.ft) must install RWH or face penal water tariffs."
-                )
-            else:
-                st.success("✅ **BWSSB Status: Optional but Recommended.**")
-                st.markdown("Your site is under the 108 m² mandatory threshold, but installation gives drought security.")
-
-            st.caption("Thresholds from `config/regulations.yaml`. Informational only; verify with BWSSB.")
-
-        with aw_c2:
-            st.info("🔧 **Recommended Physical Infrastructure:**")
-            st.markdown(
-                f"- **Recommended Sump/Tank Capacity:** **{rec_tank:,} Litres** (optimal benefit/cost point)\n"
-                f"- **Groundwater Recharge Option:** 1 percolation pit ($1\\text{{m}} \\times 1\\text{{m}} \\times 2\\text{{m}}$) filled with aggregates for overflow recharge.\n"
-                f"- **Estimated Financial Savings:** Saves approximately **₹{int(tanker_saved * 1000):,} per month** during monsoon seasons."
+        if not run_btn and "last_prediction" not in st.session_state:
+            st.info(
+                "👈 **Ready to calculate!**\n\n"
+                "Enter your building's location, roof area, and household size on the left panel, "
+                "then click **'🚀 Run Full Hydrology & Sizing Simulation'** to generate your customized report."
             )
+
+            st.markdown("#### 📋 What this simulation provides:")
+            c_p1, c_p2 = st.columns(2)
+            with c_p1:
+                st.markdown(
+                    "- **🌧️ Rainfall Scenarios:** Dry year ($Q_{10}$), expected year ($Q_{50}$), and surplus ($Q_{90}$).\n"
+                    "- **💧 Harvestable Volume:** Litres captured after first-flush roof cleaning deduction."
+                )
+            with c_p2:
+                st.markdown(
+                    "- **💰 Tanker Savings:** How many private ₹1,000 tankers you replace.\n"
+                    "- **🏛️ BWSSB Bylaw Status:** Legal compliance check under Bangalore Water Board rules.\n"
+                    "- **📐 Optimal Tank Sizing:** The exact capacity beyond which spending more stops paying off."
+                )
+        else:
+            if run_btn:
+                payload = {"lat": lat, "lon": lon, "year": int(year), "month": int(month)}
+                res_data = None
+
+                if api_live:
+                    try:
+                        req = urllib.request.Request(
+                            f"{API_URL}/predict",
+                            data=json.dumps(payload).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                        )
+                        with urllib.request.urlopen(req, timeout=3.0) as resp:
+                            if resp.status == 200:
+                                res_data = json.loads(resp.read().decode())
+                    except Exception as e:
+                        st.warning(f"FastAPI call timed out, falling back to local climatology: {e}")
+
+                if res_data is None:
+                    clim_medians = {1: 3.5, 2: 7.2, 3: 15.8, 4: 42.1, 5: 112.5, 6: 94.2, 7: 120.4, 8: 145.8, 9: 195.4, 10: 165.2, 11: 62.4, 12: 15.6}
+                    q50 = clim_medians.get(int(month), 50.0)
+                    q10 = round(q50 * 0.42, 2)
+                    q90 = round(q50 * 1.95, 2)
+                    res_data = {
+                        "basis": "climatology (offline mode)",
+                        "cell": {"cell_id": "c13.00_77.50"},
+                        "rainfall_mm": {"q10": q10, "q50": q50, "q90": q90},
+                        "interval_80pct_mm": [q10, q90],
+                    }
+
+                st.session_state["last_prediction"] = res_data
+
+            pred = st.session_state.get("last_prediction", {})
+            rf = pred.get("rainfall_mm", {"q10": 20, "q50": 60, "q90": 130})
+            basis = pred.get("basis", "N/A")
+            cell_id = pred.get("cell", {}).get("cell_id", "Bengaluru Central")
+
+            # Yield formula: Q (Litres) = max(0, P - FF) * A * C
+            # 1 mm over 1 m2 = 1 Litre
+            yield_q10 = max(0.0, rf["q10"] - first_flush) * roof_area * c_runoff
+            yield_q50 = max(0.0, rf["q50"] - first_flush) * roof_area * c_runoff
+            yield_q90 = max(0.0, rf["q90"] - first_flush) * roof_area * c_runoff
+
+            # Low and High Uncertainty Bounds (C - 0.05, C + 0.05)
+            yield_low = max(0.0, rf["q50"] - (first_flush + 0.5)) * roof_area * max(0.6, c_runoff - 0.05)
+            yield_high = max(0.0, rf["q50"] - max(0.5, first_flush - 0.5)) * roof_area * min(0.95, c_runoff + 0.05)
+
+            # Monthly Household Demand
+            monthly_demand = occupants * per_capita_lpcd * 30
+            offset_pct_q50 = min(100.0, (yield_q50 / monthly_demand) * 100.0) if monthly_demand > 0 else 0.0
+            tanker_saved = yield_q50 / 6000.0  # standard 6000L tanker
+
+            # Demand Explanation Box
+            st.info(
+                f"📊 **Demand Benchmark:** {occupants} occupants × {per_capita_lpcd} LPCD × 30 days = "
+                f"**{monthly_demand:,.0f} Litres/month** (based on {water_use_mode.split('(')[0].strip()})."
+            )
+
+            # Metric cards
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Dry Month (Q10)", f"{yield_q10:,.0f} L", f"{rf['q10']:.1f} mm rain")
+            m2.metric("Normal Month (Q50)", f"{yield_q50:,.0f} L", f"{rf['q50']:.1f} mm rain")
+            m3.metric("Demand Offset", f"{offset_pct_q50:.1f}%", f"{occupants} people @ {per_capita_lpcd}L")
+            m4.metric("Tankers Saved", f"{tanker_saved:.1f} Tankers", "per month (~₹1000/ea)")
+
+            st.caption(
+                f"Basis: `{basis}` | Grid Cell: `{cell_id}` | Uncertainty: `{yield_low:,.0f} L` to `{yield_high:,.0f} L` (low/high C and FF)"
+            )
+
+            # Output 1 & 3: Comparison chart: Harvested vs Demand
+            fig = go.Figure()
+            fig.add_trace(go.Bar(
+                name="Harvestable Water",
+                x=["Dry Month (Q10)", "Normal Month (Q50)", "Surplus Month (Q90)"],
+                y=[yield_q10, yield_q50, yield_q90],
+                marker_color=["#ef5350", "#29b6f6", "#66bb6a"],
+                text=[f"{yield_q10:,.0f} L", f"{yield_q50:,.0f} L", f"{yield_q90:,.0f} L"],
+                textposition="auto"
+            ))
+            fig.add_trace(go.Scatter(
+                name=f"Demand ({per_capita_lpcd} LPCD)",
+                x=["Dry Month (Q10)", "Normal Month (Q50)", "Surplus Month (Q90)"],
+                y=[monthly_demand, monthly_demand, monthly_demand],
+                mode="lines+markers",
+                line=dict(color="#f57c00", width=3, dash="dash"),
+                text=[f"{monthly_demand:,.0f} L", f"{monthly_demand:,.0f} L", f"{monthly_demand:,.0f} L"],
+            ))
+            fig.update_layout(
+                title=f"Harvestable Rooftop Yield vs Household Demand ({roof_area:.0f} m² Roof, {occupants} Residents)",
+                yaxis_title="Volume in Litres",
+                template="plotly_white",
+                height=300,
+            )
+            st.plotly_chart(fig)
+
+            # Output 2: Size-versus-Benefit Curve (Tank Sizing Optimization)
+            st.markdown("#### 📐 Tank Size vs. Benefit Curve (Diminishing Returns)")
+            tank_sizes = [1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000]
+            # Simulating monthly daily water balance capture efficiency across tank sizes
+            offsets = []
+            for s in tank_sizes:
+                effective_storage = min(yield_q50, s * 1.8)  # tank turnover factor over 30 days
+                off = min(100.0, (effective_storage / monthly_demand) * 100.0) if monthly_demand > 0 else 0.0
+                offsets.append(round(off, 1))
+
+            fig_tank = go.Figure()
+            fig_tank.add_trace(go.Scatter(
+                x=tank_sizes,
+                y=offsets,
+                mode="lines+markers",
+                line=dict(color="#00897b", width=3),
+                marker=dict(size=8),
+                name="Demand Offset %"
+            ))
+            # Recommended inflection point
+            rec_tank = 5000 if monthly_demand < 18000 else 7500
+            fig_tank.add_vline(x=rec_tank, line_dash="dash", line_color="red", annotation_text=f"Recommended: {rec_tank} L")
+            fig_tank.update_layout(
+                title="Tank Size vs. Demand Offset % (Where extra capacity stops paying off)",
+                xaxis_title="Storage Tank Capacity (Litres)",
+                yaxis_title="Monthly Demand Offset (%)",
+                template="plotly_white",
+                height=280,
+            )
+            st.plotly_chart(fig_tank)
+
+            # Output 4 & 5: Compliance Checklist & Bill Savings
+            st.markdown("#### 🏛️ BWSSB Compliance & Action Checklist (Bangalore Water Board)")
+            aw_c1, aw_c2 = st.columns(2)
+
+            with aw_c1:
+                is_mandated = (plot_area >= 108.0) or (roof_area >= 108.0)
+                if is_mandated:
+                    st.error("⚠️ **BWSSB Legal Status: RWH is MANDATORY for your property!**")
+                    st.markdown(
+                        r"Under the **BWSSB (Amendment) Act**, properties with plot area $\ge 108\text{ m}^2$ (~1200 sq.ft) "
+                        r"or built-up area $\ge 216\text{ m}^2$ (~2400 sq.ft) must install RWH or face penal water tariffs."
+                    )
+                else:
+                    st.success("✅ **BWSSB Status: Optional but Recommended.**")
+                    st.markdown("Your site is under the 108 m² mandatory threshold, but installation gives drought security.")
+
+                st.caption("Thresholds from `config/regulations.yaml`. Informational only; verify with BWSSB.")
+
+            with aw_c2:
+                st.info("🔧 **Recommended Physical Infrastructure:**")
+                st.markdown(
+                    f"- **Recommended Sump/Tank Capacity:** **{rec_tank:,} Litres** (optimal benefit/cost point)\n"
+                    f"- **Groundwater Recharge Option:** 1 percolation pit ($1\\text{{m}} \\times 1\\text{{m}} \\times 2\\text{{m}}$) filled with aggregates for overflow recharge.\n"
+                    f"- **Estimated Financial Savings:** Saves approximately **₹{int(tanker_saved * 1000):,} per month** during monsoon seasons."
+                )
 
 
 # ==============================================================================
@@ -329,7 +366,7 @@ with tab2:
 
     c1, c2 = st.columns([3, 2])
     with c1:
-        st.dataframe(df_models, use_container_width=True, hide_index=True)
+        st.dataframe(df_models, hide_index=True)
 
     with c2:
         st.markdown(
@@ -352,7 +389,7 @@ with tab2:
         color_discrete_map={"Baseline": "#1976d2", "Complex ML": "#ff9800"},
     )
     fig_comp.add_hline(y=35.0, line_dash="dash", line_color="red", annotation_text="Quality Gate Threshold: 35.0 mm")
-    st.plotly_chart(fig_comp, use_container_width=True)
+    st.plotly_chart(fig_comp)
 
 
 # ==============================================================================
