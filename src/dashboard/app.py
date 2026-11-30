@@ -191,6 +191,7 @@ with tab1:
             if run_btn:
                 payload = {"lat": lat, "lon": lon, "year": int(year), "month": int(month)}
                 res_data = None
+                out_of_area_error = None
 
                 if api_live:
                     try:
@@ -202,8 +203,26 @@ with tab1:
                         with urllib.request.urlopen(req, timeout=3.0) as resp:
                             if resp.status == 200:
                                 res_data = json.loads(resp.read().decode())
+                    except urllib.error.HTTPError as e:
+                        if e.code == 422:
+                            err_body = e.read().decode()
+                            out_of_area_error = f"Location ({lat}, {lon}) is outside the Bengaluru urban service boundary. Please select coordinates within Bengaluru."
+                        else:
+                            st.warning(f"FastAPI returned error {e.code}, falling back to local climatology.")
                     except Exception as e:
                         st.warning(f"FastAPI call timed out, falling back to local climatology: {e}")
+
+                # If user entered coordinates outside Bengaluru (or outside bounding box 12.7 to 13.3, 77.3 to 77.8)
+                is_outside_box = (lat < 12.65 or lat > 13.35 or lon < 77.30 or lon > 77.85)
+                if out_of_area_error or is_outside_box:
+                    st.error(
+                        f"🚨 **Location Error: Coordinates ({lat}, {lon}) are outside Bengaluru!**\n\n"
+                        "Our model is specifically calibrated on 125 years of IMD meteorological data and KSNDMC telemetry "
+                        "for the **18 grid cells covering the Bengaluru urban and peri-urban region**.\n\n"
+                        "👉 *Please enter coordinates within the Bengaluru service area (approx Lat: 12.7°N to 13.3°N, Lon: 77.3°E to 77.8°E) "
+                        "or choose a landmark preset from the dropdown.*"
+                    )
+                    st.stop()
 
                 if res_data is None:
                     clim_medians = {1: 3.5, 2: 7.2, 3: 15.8, 4: 42.1, 5: 112.5, 6: 94.2, 7: 120.4, 8: 145.8, 9: 195.4, 10: 165.2, 11: 62.4, 12: 15.6}
