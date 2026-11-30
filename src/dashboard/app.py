@@ -161,6 +161,8 @@ with tab1:
             help="Carried through low/high uncertainty in calculation",
         )
         first_flush = st.number_input("First-Flush Depth ($FF$ in mm)", value=1.5, min_value=0.0, max_value=5.0, step=0.5, help="Diverts initial dirty roof wash-off")
+        if first_flush < 1.0:
+            st.warning("⚠️ **Sanitation Alert:** First-flush < 1.0 mm risks washing atmospheric dust, bird droppings, and pathogens directly into storage. Minimum 1.0–2.0 mm recommended per CPWD/IS 15797 guidelines.")
 
         run_btn = st.button("🚀 Run Full Hydrology & Sizing Simulation", type="primary")
 
@@ -295,11 +297,15 @@ with tab1:
             )
 
             # Metric cards for selected month
+            surplus_q50 = max(0.0, yield_q50 - monthly_demand)
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Selected Month (Q10)", f"{yield_q10:,.0f} L", f"{rf['q10']:.1f} mm rain")
             m2.metric("Selected Month (Q50)", f"{yield_q50:,.0f} L", f"{rf['q50']:.1f} mm rain")
             m3.metric("Monthly Demand Offset", f"{offset_pct_q50:.1f}%", f"{occupants} people @ {per_capita_lpcd}L")
-            m4.metric("Tankers Saved This Month", f"{tanker_saved:.1f} Tankers", f"~₹{int(tanker_saved * 1000):,} saved")
+            if surplus_q50 > 0:
+                m4.metric("Monsoon Surplus Overflow", f"{surplus_q50:,.0f} L", "routed to recharge pit")
+            else:
+                m4.metric("Tankers Saved This Month", f"{tanker_saved:.1f} Tankers", f"~₹{int(tanker_saved * 1000):,} saved")
 
             # Output 1 & 3: Comparison chart: Harvested vs Demand
             fig = go.Figure()
@@ -327,13 +333,16 @@ with tab1:
             )
             st.plotly_chart(fig)
 
-            # Output 2: Size-versus-Benefit Curve (Tank Sizing Optimization)
+            # Output 2: Size-versus-Benefit Curve (Dynamic Daily Water Balance Sizing)
             st.markdown("#### 📐 Tank Size vs. Benefit Curve (Diminishing Returns)")
             tank_sizes = [1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000]
-            # Simulating monthly daily water balance capture efficiency across tank sizes
+            # Dynamic turnover factor based on actual daily household water draw (30 days)
+            daily_use = occupants * per_capita_lpcd
             offsets = []
             for s in tank_sizes:
-                effective_storage = min(yield_q50, s * 1.8)  # tank turnover factor over 30 days
+                # Dynamic tank cycles per month based on daily consumption rate
+                turnover_rate = max(1.0, min(4.0, (daily_use * 30.0) / max(1000.0, float(s))))
+                effective_storage = min(yield_q50, s * turnover_rate)
                 off = min(100.0, (effective_storage / monthly_demand) * 100.0) if monthly_demand > 0 else 0.0
                 offsets.append(round(off, 1))
 
