@@ -264,16 +264,42 @@ with tab1:
                 f"**{monthly_demand:,.0f} Litres/month** (based on {water_use_mode.split('(')[0].strip()})."
             )
 
-            # Metric cards
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Dry Month (Q10)", f"{yield_q10:,.0f} L", f"{rf['q10']:.1f} mm rain")
-            m2.metric("Normal Month (Q50)", f"{yield_q50:,.0f} L", f"{rf['q50']:.1f} mm rain")
-            m3.metric("Demand Offset", f"{offset_pct_q50:.1f}%", f"{occupants} people @ {per_capita_lpcd}L")
-            m4.metric("Tankers Saved", f"{tanker_saved:.1f} Tankers", "per month (~₹1000/ea)")
+            # Annual Bengaluru Climatology Sum (~855 mm normal, ~620 mm dry Q10, ~1100 mm surplus Q90)
+            annual_p_q50 = 855.0
+            annual_p_q10 = 620.0
+            annual_p_q90 = 1100.0
 
+            annual_yield_q50 = max(0.0, annual_p_q50 - (first_flush * 12)) * roof_area * c_runoff
+            annual_yield_q10 = max(0.0, annual_p_q10 - (first_flush * 12)) * roof_area * c_runoff
+            annual_yield_q90 = max(0.0, annual_p_q90 - (first_flush * 12)) * roof_area * c_runoff
+
+            annual_demand = monthly_demand * 12
+            annual_offset_pct = min(100.0, (annual_yield_q50 / annual_demand) * 100.0) if annual_demand > 0 else 0.0
+            annual_tankers_saved = annual_yield_q50 / 6000.0
+
+            # Annual Planning Overview Card
+            st.markdown("#### 📅 Whole-Year (Annual) Harvesting Potential")
+            a1, a2, a3, a4 = st.columns(4)
+            a1.metric("Annual Normal Yield", f"{annual_yield_q50:,.0f} L", f"{annual_p_q50:.0f} mm annual rain")
+            a2.metric("Annual Dry Year (Q10)", f"{annual_yield_q10:,.0f} L", f"{annual_p_q10:.0f} mm drought rain")
+            a3.metric("Annual Demand Offset", f"{annual_offset_pct:.1f}%", f"{annual_demand:,.0f} L/year need")
+            a4.metric("Annual Tankers Saved", f"{annual_tankers_saved:.1f} Tankers", f"~₹{int(annual_tankers_saved * 1000):,} saved/yr")
+
+            st.divider()
+
+            # Specific Month Deep-Dive
+            st.markdown(f"#### 🔍 Month-Specific Inspection: {month_names[int(month)]} {year}")
             st.caption(
-                f"Basis: `{basis}` | Grid Cell: `{cell_id}` | Uncertainty: `{yield_low:,.0f} L` to `{yield_high:,.0f} L` (low/high C and FF)"
+                f"Inspect seasonal cashflows and peak storm sizing for this specific month. "
+                f"(Source: `{basis}` basis | Grid Cell: `{cell_id}`)"
             )
+
+            # Metric cards for selected month
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Selected Month (Q10)", f"{yield_q10:,.0f} L", f"{rf['q10']:.1f} mm rain")
+            m2.metric("Selected Month (Q50)", f"{yield_q50:,.0f} L", f"{rf['q50']:.1f} mm rain")
+            m3.metric("Monthly Demand Offset", f"{offset_pct_q50:.1f}%", f"{occupants} people @ {per_capita_lpcd}L")
+            m4.metric("Tankers Saved This Month", f"{tanker_saved:.1f} Tankers", f"~₹{int(tanker_saved * 1000):,} saved")
 
             # Output 1 & 3: Comparison chart: Harvested vs Demand
             fig = go.Figure()
