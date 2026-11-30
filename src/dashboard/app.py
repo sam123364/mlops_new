@@ -123,10 +123,10 @@ else:
 # Primary Navigation Tabs
 tab1, tab2, tab3, tab4 = st.tabs(
     [
-        "Hydrological Estimation & Sizing",
-        "Model Leaderboard & Evaluation",
-        "Pipeline Architecture & Governance",
-        "Drift Telemetry & Reliability",
+        "1. Hydrological Estimation & Sizing",
+        "2. Model Leaderboard & Evaluation",
+        "3. Pipeline Architecture & Governance",
+        "4. Drift Telemetry & Reliability",
     ]
 )
 
@@ -194,14 +194,37 @@ with tab1:
 
         c_rf, c_pl = st.columns(2)
         with c_rf:
-            roof_area = st.number_input("Roof Area (m²)", value=120.0, min_value=10.0, max_value=10000.0, step=10.0)
+            roof_area = st.number_input(
+                "Roof Area (m²)",
+                value=120.0,
+                min_value=10.0,
+                max_value=10000.0,
+                step=10.0,
+                help="Catchment area of your rooftop that collects rainwater.",
+            )
         with c_pl:
-            plot_area = st.number_input("Plot Area (m²)", value=150.0, min_value=10.0, max_value=20000.0, step=10.0)
+            plot_area = st.number_input(
+                "Plot Area (m²)",
+                value=150.0,
+                min_value=10.0,
+                max_value=20000.0,
+                step=10.0,
+                help="Total land/site area; used to check BWSSB mandatory RWH rules (>= 108 m²).",
+            )
 
-        num_floors = st.number_input("Total Floors (G + N)", value=2, min_value=1, max_value=25, step=1)
+        num_floors = st.number_input(
+            "Total Floors (G + N)",
+            value=2,
+            min_value=1,
+            max_value=25,
+            step=1,
+            help="Used to compute built-up area (Roof Area × Floors) for BWSSB compliance (>= 216 m²).",
+        )
         built_up_area = roof_area * num_floors
 
         paved_ground = max(0.0, plot_area - roof_area)
+        if roof_area > plot_area:
+            st.warning("Physical Constraint: Roof Area cannot exceed Plot Area. Please adjust your inputs.")
         has_paved_driveway = st.checkbox(f"Paved Ground / Driveway Present ({paved_ground:.0f} m²)", value=(paved_ground > 15.0))
 
         space_option = st.selectbox(
