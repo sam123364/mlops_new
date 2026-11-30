@@ -149,6 +149,22 @@ with tab1:
 
         roof_area = st.number_input("Rooftop Catchment Area ($m^2$)", value=120.0, min_value=10.0, max_value=10000.0, step=10.0, help="120 m² is approx 1300 sq.ft roof")
         plot_area = st.number_input("Total Site / Plot Area ($m^2$)", value=150.0, min_value=10.0, max_value=20000.0, step=10.0, help="Plot size determines BWSSB mandate")
+        num_floors = st.number_input("Number of Floors (Stories)", value=2, min_value=1, max_value=25, step=1, help="Used to calculate total built-up area for BWSSB 2400 sq.ft mandate")
+        built_up_area = roof_area * num_floors
+
+        paved_ground = max(0.0, plot_area - roof_area)
+        has_paved_driveway = st.checkbox(f"Paved Driveway / Open Ground exists ({paved_ground:.0f} m²)", value=(paved_ground > 15.0), help="Concrete/paver block ground runoff can be routed to a recharge pit")
+
+        space_option = st.selectbox(
+            "Physical Space Available for Storage / Recharge",
+            [
+                "Ample Ground Space (Underground Sump + Recharge Pit)",
+                "Limited Ground Space (Overhead / Sintax Tanks only)",
+                "Existing Borewell Available (Direct Injection Filter Recharge)"
+            ],
+            help="Sizing advice adapts to your actual site constraints"
+        )
+
         occupants = st.number_input("Number of Residents / Occupants", value=4, min_value=1, max_value=50, step=1)
         water_use_mode = st.radio("Demand Target", ["Total Household (135 LPCD - BIS 1172)", "Non-Potable Only (45 LPCD - Flushing & Gardening)"])
         per_capita_lpcd = 135 if "135" in water_use_mode else 45
@@ -367,30 +383,55 @@ with tab1:
             )
             st.plotly_chart(fig_tank)
 
-            # Output 4 & 5: Compliance Checklist & Bill Savings
+            # Output 4 & 5: Compliance Checklist, Space-Specific Infrastructure & Bill Savings
             st.markdown("#### 🏛️ BWSSB Compliance & Action Checklist (Bangalore Water Board)")
             aw_c1, aw_c2 = st.columns(2)
 
             with aw_c1:
-                is_mandated = (plot_area >= 108.0) or (roof_area >= 108.0)
+                # BWSSB Mandates: Site >= 108 m2 (~1200 sq.ft) OR Built-up Area >= 216 m2 (~2400 sq.ft)
+                is_mandated = (plot_area >= 108.0) or (built_up_area >= 216.0)
+                is_large_building = built_up_area >= 930.0  # 10,000 sq.ft dual pipe threshold
+
                 if is_mandated:
                     st.error("⚠️ **BWSSB Legal Status: RWH is MANDATORY for your property!**")
                     st.markdown(
-                        r"Under the **BWSSB (Amendment) Act**, properties with plot area $\ge 108\text{ m}^2$ (~1200 sq.ft) "
-                        r"or built-up area $\ge 216\text{ m}^2$ (~2400 sq.ft) must install RWH or face penal water tariffs."
+                        rf"Under the **BWSSB (Amendment) Act**, properties with plot area $\ge 108\text{{ m}}^2$ (~1200 sq.ft) "
+                        rf"OR total built-up area $\ge 216\text{{ m}}^2$ (~2400 sq.ft, your built-up is **{built_up_area:.0f} m²**) "
+                        rf"must install an approved RWH system or face severe monthly penal tariffs on municipal water bills."
                     )
                 else:
                     st.success("✅ **BWSSB Status: Optional but Recommended.**")
-                    st.markdown("Your site is under the 108 m² mandatory threshold, but installation gives drought security.")
+                    st.markdown(
+                        f"Your plot ({plot_area:.0f} m²) and built-up area ({built_up_area:.0f} m²) are under the mandatory thresholds, "
+                        "but installation provides vital drought security and saves water tanker expenses."
+                    )
 
-                st.caption("Thresholds from `config/regulations.yaml`. Informational only; verify with BWSSB.")
+                if is_large_building:
+                    st.warning(r"🏢 **Dual-Piping Mandate (Large Building):** Built-up area $\ge 930\text{ m}^2$ (~10,000 sq.ft). BWSSB requires dual-pipe plumbing routing harvested water specifically to toilet flush tanks.")
+
+                st.caption("Thresholds verified from `config/regulations.yaml`. Informational only; verify with BWSSB before municipal sanction.")
 
             with aw_c2:
                 st.info("🔧 **Recommended Physical Infrastructure:**")
+
+                # Tailored infrastructure advice based on physical site constraints
+                if "Limited" in space_option:
+                    storage_text = f"- **Storage Structure:** Dual **2,500L Overhead/Ground Sintax Plastic Tanks** (total {rec_tank:,}L) placed along driveway or terrace to save ground footprint.\n"
+                elif "Borewell" in space_option:
+                    storage_text = f"- **Storage & Injection Structure:** Small **3,000L Settle Tank** connected to a **V-Wire Borewell Injection Filter** with dual-mesh sand media to recharge your existing borewell directly.\n"
+                else:
+                    storage_text = f"- **Storage Structure:** **{rec_tank:,} Litres Underground Masonry / Concrete Sump** (optimal benefit/cost point).\n"
+
+                paved_runoff_note = ""
+                if has_paved_driveway and paved_ground > 15.0:
+                    paved_runoff_note = f"- **Paved Ground Harvesting:** Your {paved_ground:.0f} m² paved driveway yields additional runoff. Route via a silt-trap chamber to avoid clogging filters.\n"
+
                 st.markdown(
-                    f"- **Recommended Sump/Tank Capacity:** **{rec_tank:,} Litres** (optimal benefit/cost point)\n"
-                    f"- **Groundwater Recharge Option:** 1 percolation pit ($1\\text{{m}} \\times 1\\text{{m}} \\times 2\\text{{m}}$) filled with aggregates for overflow recharge.\n"
-                    f"- **Estimated Financial Savings:** Saves approximately **₹{int(tanker_saved * 1000):,} per month** during monsoon seasons."
+                    f"{storage_text}"
+                    f"- **Groundwater Recharge Pit:** 1 percolation pit ($1\\text{{m}} \\times 1\\text{{m}} \\times 2\\text{{m}}$) filled with gravel & sand to replenish the shallow aquifer.\n"
+                    f"{paved_runoff_note}"
+                    f"- **Estimated Financial Savings:** Replaces private water tankers saving **~₹{int(tanker_saved * 1000):,} per month** during monsoon seasons.\n"
+                    f"- **⚠️ Storm Intensity Note (IS 15797):** Roof gutters and downpipes must be sized for peak 50 mm/hr cloudburst intensity to prevent terrace waterlogging."
                 )
 
 
